@@ -11,7 +11,7 @@ import gradio as gr
 from nextjs_gradio._route import NextjsRoute
 
 __all__ = ["mount_nextjs"]
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 
 def mount_nextjs(app: gr.Server, project_dir: str | Path) -> None:
