@@ -20,6 +20,18 @@ app.launch()
 
 It works with the official `gradio` package, version 6.10 or newer, and needs Node.js 20.9 or newer. There is a small [example](https://github.com/Reubencfernandes/nextjs-gradio/tree/main/example), and a [chat app on ZeroGPU](https://huggingface.co/spaces/Reubencf/nextjs-gradio) that uses this package.
 
+**New to this?** The [tutorial](https://github.com/Reubencfernandes/nextjs-gradio/blob/main/docs/zerogpu-tutorial.md) builds a ZeroGPU Space with a chat, a chart and a 3D scene, step by step.
+
+## Use it with an AI agent
+
+[AGENTS.md](https://github.com/Reubencfernandes/nextjs-gradio/blob/main/AGENTS.md) has instructions for AI coding agents such as Claude Code, Codex or Cursor: working code, the rules for ZeroGPU, and how to check the result. Paste this into your agent, and change the last line:
+
+```
+Read https://raw.githubusercontent.com/Reubencfernandes/nextjs-gradio/main/AGENTS.md
+and follow "Use the package". Build this with nextjs-gradio:
+a page where visitors type a prompt and see the answer appear word by word.
+```
+
 ## How it works
 
 ```
