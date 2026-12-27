@@ -167,8 +167,11 @@ class TestProxy:
         assert received >= len(body)
 
     def test_answer_without_reading_the_body(self, url):
-        response = httpx.post(url + "/reject", content=b"x" * 5_000_000)
-        assert (response.status_code, response.text) == (413, "too large")
+        # Next.js closes the connection while the body is still being sent. Whether that
+        # is noticed before or after the answer is a matter of luck, so try it often.
+        for size in (200_000, 5_000_000) * 50:
+            response = httpx.post(url + "/reject", content=b"x" * size)
+            assert (response.status_code, response.text) == (413, "too large")
 
     def test_chunked_body(self, url):
         parts = (b"part" for _ in range(3))
