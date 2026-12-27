@@ -253,21 +253,31 @@ class NextjsRoute(BaseRoute):
 
     async def handle(self, scope: Scope, receive: Receive, send: Send) -> None:
         request = Request(scope, receive)
+        # One connection per request. They are cheap on localhost, and Node can't close
+        # one that is about to be used again. It is a plain socket, because asyncio's
+        # streams drop an answer that has arrived if sending fails after that.
+        with socket.socket() as sock:
+            sock.setblocking(False)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            await self._forward(request, sock, send)
+
+    async def _forward(self, request: Request, sock: socket.socket, send: Send) -> None:
+        scope, receive = request.scope, request.receive
+        loop = asyncio.get_running_loop()
         connection = h11.Connection(h11.CLIENT, max_incomplete_event_size=2**20)
-        writer = sending = None
+        sending = None
         answered = False
         try:
-            # One connection per request. They are cheap on localhost, and Node
-            # can't close one that is about to be used again.
-            reader, writer = await asyncio.open_connection(HOST, self.port)
-            writer.write(connection.send(self._request_head(request)) or b"")
+            await loop.sock_connect(sock, (HOST, self.port))
+            head = connection.send(self._request_head(request))
+            await loop.sock_sendall(sock, head or b"")
             # In the background, because Next.js can start to answer, and expect
             # the answer to be read, before it has read the whole body.
-            sending = asyncio.create_task(_send_body(connection, writer, request))
+            sending = asyncio.create_task(_send_body(connection, sock, request))
 
-            head = await _next_event(connection, reader)
+            head = await _next_event(connection, sock)
             while isinstance(head, h11.InformationalResponse):
-                head = await _next_event(connection, reader)
+                head = await _next_event(connection, sock)
             if not isinstance(head, h11.Response):
                 raise ConnectionError("the connection was closed")
 
@@ -278,7 +288,7 @@ class NextjsRoute(BaseRoute):
                 return await receive()
 
             response = StreamingResponse(
-                _read_body(connection, reader), status_code=head.status_code
+                _read_body(connection, sock), status_code=head.status_code
             )
             response.raw_headers = [
                 (name, value)
@@ -307,8 +317,7 @@ class NextjsRoute(BaseRoute):
         finally:
             if sending is not None:
                 sending.cancel()
-            if writer is not None:
-                writer.close()
+                await asyncio.wait([sending])  # The socket is closed after this
 
     def _request_head(self, request: Request) -> h11.Request:
         scope = request.scope
@@ -337,30 +346,31 @@ class NextjsRoute(BaseRoute):
 
 
 async def _send_body(
-    connection: h11.Connection, writer: asyncio.StreamWriter, request: Request
+    connection: h11.Connection, sock: socket.socket, request: Request
 ) -> None:
+    loop = asyncio.get_running_loop()
     try:
         async for chunk in request.stream():
-            writer.write(connection.send(h11.Data(data=chunk)) or b"")
-            await writer.drain()
-        writer.write(connection.send(h11.EndOfMessage()) or b"")
-        await writer.drain()
+            await loop.sock_sendall(sock, connection.send(h11.Data(data=chunk)) or b"")
+        await loop.sock_sendall(sock, connection.send(h11.EndOfMessage()) or b"")
     except ClientDisconnect:
-        writer.transport.abort()  # Also ends the wait for an answer.
-    except ConnectionError:
+        with contextlib.suppress(OSError):
+            sock.shutdown(socket.SHUT_RDWR)  # Also ends the wait for an answer
+    except OSError:
         # Next.js can answer and close without reading everything, e.g. if the
         # body is too large. The answer still counts.
         pass
 
 
-async def _next_event(connection: h11.Connection, reader: asyncio.StreamReader):
+async def _next_event(connection: h11.Connection, sock: socket.socket):
+    loop = asyncio.get_running_loop()
     while (event := connection.next_event()) is h11.NEED_DATA:
-        connection.receive_data(await reader.read(2**16))
+        connection.receive_data(await loop.sock_recv(sock, 2**16))
     return event
 
 
 async def _read_body(
-    connection: h11.Connection, reader: asyncio.StreamReader
+    connection: h11.Connection, sock: socket.socket
 ) -> AsyncIterator[bytes]:
-    while isinstance(event := await _next_event(connection, reader), h11.Data):
+    while isinstance(event := await _next_event(connection, sock), h11.Data):
         yield bytes(event.data)

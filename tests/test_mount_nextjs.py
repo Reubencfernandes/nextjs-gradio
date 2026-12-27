@@ -21,7 +21,13 @@ FAKE_NEXT = """
 const args = process.argv;
 const port = args[args.indexOf("--port") + 1];
 if (require("fs").existsSync("broken")) process.exit(1);
+let aborted = 0;
 require("http").createServer(async (req, res) => {
+    if (req.url === "/aborted") return res.end(String(aborted));
+    if (req.url === "/upload") {
+        req.on("error", () => {});
+        return req.on("close", () => { if (!req.complete) aborted++; }).resume();
+    }
     if (req.url === "/" && require("fs").existsSync("slow")) await new Promise((r) => setTimeout(r, 4000));
     if (req.url === "/" && require("fs").existsSync("missing")) return res.writeHead(404).end();
     if (req.url === "/stream") {
@@ -172,6 +178,17 @@ class TestProxy:
         for size in (200_000, 5_000_000) * 50:
             response = httpx.post(url + "/reject", content=b"x" * size)
             assert (response.status_code, response.text) == (413, "too large")
+
+    def test_visitor_leaves_during_an_upload(self, url):
+        host, port = url.removeprefix("http://").split(":")
+        with socket.create_connection((host, int(port)), timeout=20) as sock:
+            head = (
+                f"POST /upload HTTP/1.1\r\nHost: {host}\r\nContent-Length: 1000\r\n\r\n"
+            )
+            sock.sendall(head.encode() + b"only the start")
+            time.sleep(0.5)
+        # Next.js hears about it, so that it can stop its work.
+        wait_until(lambda: httpx.get(url + "/aborted").text == "1")
 
     def test_chunked_body(self, url):
         parts = (b"part" for _ in range(3))
