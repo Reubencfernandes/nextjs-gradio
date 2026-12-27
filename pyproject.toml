@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "nextjs-gradio"
+dynamic = ["version"]
+description = "Run a Next.js app and a Gradio API on one URL, also in a Hugging Face ZeroGPU Space."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+keywords = ["gradio", "nextjs", "zerogpu", "huggingface", "spaces"]
+# gr.Server was added in Gradio 6.10.
+dependencies = ["gradio>=6.10,<7", "h11>=0.14"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.hatch.version]
+path = "src/nextjs_gradio/__init__.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests", "/example", "/README.md", "/LICENSE"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
