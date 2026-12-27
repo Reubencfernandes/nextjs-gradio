@@ -14,6 +14,10 @@ keywords = ["gradio", "nextjs", "zerogpu", "huggingface", "spaces"]
 # gr.Server was added in Gradio 6.10.
 dependencies = ["gradio>=6.10,<7", "h11>=0.14"]
 
+[project.urls]
+Source = "https://github.com/Reubencfernandes/nextjs-gradio"
+Issues = "https://github.com/Reubencfernandes/nextjs-gradio/issues"
+
 [project.optional-dependencies]
 test = ["pytest"]
 
