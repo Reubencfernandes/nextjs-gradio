@@ -18,7 +18,7 @@ mount_nextjs(app, "frontend")  # The folder with the package.json
 app.launch()
 ```
 
-It works with the official `gradio` package, version 6.10 or newer, and needs Node.js 20.9 or newer. There is a small [example](https://github.com/Reubencfernandes/nextjs-gradio/tree/main/example), and a [chat app on ZeroGPU](https://huggingface.co/spaces/Reubencf/zerogpu-connector-demo) that uses this package.
+It works with the official `gradio` package, version 6.10 or newer, and needs Node.js 20.9 or newer. There is a small [example](https://github.com/Reubencfernandes/nextjs-gradio/tree/main/example), and a [chat app on ZeroGPU](https://huggingface.co/spaces/Reubencf/nextjs-gradio) that uses this package.
 
 ## How it works
 
