@@ -18,7 +18,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { python: "3.10", gradio: "gradio==6.10.0" } # The oldest that works
+          - { python: "3.10", gradio: "gradio==6.33.0" } # The oldest that works
           - { python: "3.13", gradio: "gradio", real: "1" } # Also with the real Next.js
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

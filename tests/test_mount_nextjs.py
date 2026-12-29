@@ -2,8 +2,12 @@ import base64
 import contextlib
 import inspect
 import json
+import os
 import shutil
+import signal
 import socket
+import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -51,6 +55,7 @@ require("http").createServer(async (req, res) => {
         return res.writeHead(307, { location: to }).end();
     }
     if (req.url === "/env") return res.end(process.env.NEXTAUTH_URL ?? "");
+    if (req.url === "/freeze") while (true);
     if (req.url === "/crash") process.exit(1);
     if (req.url === "/close") return req.socket.end();
     if (req.url === "/reject") return res.writeHead(413).end("too large");
@@ -324,6 +329,39 @@ class TestProcess:
                 assert time.monotonic() < deadline
                 time.sleep(0.1)
         assert Client(url, verbose=False).predict("hi", api_name="/echo") == "hi"
+
+    def test_restarts_after_a_freeze(self, launch, monkeypatch, capfd):
+        monkeypatch.setattr("nextjs_gradio._route.FREEZE_TIMEOUT", 2)
+        url = launch()
+        time.sleep(4)  # Without a freeze, nothing happens
+        assert httpx.get(url).status_code == 200
+        assert "did not react" not in capfd.readouterr().err
+        # The visitor who waits gets an answer too.
+        assert httpx.get(url + "/freeze", timeout=15).status_code == 502
+        assert "did not react for 2 seconds" in capfd.readouterr().err
+        wait_until(lambda: httpx.get(url).status_code == 200)
+
+    @pytest.mark.parametrize("frozen", [False, True])
+    def test_stops_if_python_is_killed(self, project, frozen):
+        code = f"""
+import os, gradio as gr
+from nextjs_gradio import mount_nextjs
+server = gr.Server()
+mount_nextjs(server, {str(project)!r})
+_, url, _ = server.launch(prevent_thread_lock=True, quiet=True)
+print("ready", os.getpid(), server.nextjs_route.port, flush=True)
+input()
+"""
+        pipes = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "text": True}
+        with subprocess.Popen([sys.executable, "-c", code], **pipes) as process:
+            line = next(line for line in process.stdout if line.startswith("ready"))
+            _, pid, port = line.split()
+            if frozen:
+                with pytest.raises(httpx.TimeoutException):
+                    httpx.get(f"http://127.0.0.1:{port}/freeze", timeout=1)
+            # Not process.kill(): in a virtual environment on Windows, that is a launcher.
+            os.kill(int(pid), getattr(signal, "SIGKILL", signal.SIGTERM))
+            wait_until(lambda: not is_listening(int(port)))
 
     def test_no_restart_after_the_server_stopped(self, project, launch):
         server = gr.Server()

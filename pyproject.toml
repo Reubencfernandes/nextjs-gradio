@@ -11,8 +11,8 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 keywords = ["gradio", "nextjs", "zerogpu", "huggingface", "spaces"]
-# gr.Server was added in Gradio 6.10.
-dependencies = ["gradio>=6.10,<7", "h11>=0.14"]
+# Before Gradio 6.33, other websites can make requests with a visitor's login.
+dependencies = ["gradio>=6.33,<7", "h11>=0.14"]
 
 [project.urls]
 Source = "https://github.com/Reubencfernandes/nextjs-gradio"

@@ -18,7 +18,7 @@ mount_nextjs(app, "frontend")  # The folder with the package.json
 app.launch()
 ```
 
-It works with the official `gradio` package, version 6.10 or newer, and needs Node.js 20.9 or newer. There is a small [example](https://github.com/Reubencfernandes/nextjs-gradio/tree/main/example), and a [chat app on ZeroGPU](https://huggingface.co/spaces/Reubencf/nextjs-gradio) that uses this package.
+It works with the official `gradio` package, version 6.33 or newer, and needs Node.js 20.9 or newer. There is a small [example](https://github.com/Reubencfernandes/nextjs-gradio/tree/main/example), and a [chat app on ZeroGPU](https://huggingface.co/spaces/Reubencf/nextjs-gradio) that uses this package.
 
 **New to this?** The [tutorial](https://github.com/Reubencfernandes/nextjs-gradio/blob/main/docs/zerogpu-tutorial.md) builds a ZeroGPU Space with a chat, a chart and a 3D scene, step by step.
 
@@ -40,7 +40,7 @@ Browser ──> Gradio's Python server (one URL)
               └─ everything else  ──> Next.js server, on a private port
 ```
 
-`app.launch()` runs `npm ci` and `npm run build` if there is no build yet, and starts the Next.js production server next to the Python server. Python answers the API calls and forwards all other requests to Next.js. It is not a static export, so server components, route handlers, Server Actions and streaming work. If Next.js crashes, it is started again.
+`app.launch()` runs `npm ci` and `npm run build` if there is no build yet, and starts the Next.js production server next to the Python server. Python answers the API calls and forwards all other requests to Next.js. It is not a static export, so server components, route handlers, Server Actions and streaming work. If Next.js crashes, or doesn't react for 30 seconds, it is started again.
 
 ## Call Python from the page
 
@@ -81,7 +81,7 @@ def members(profile: gr.OAuthProfile) -> str:
 ## Put it on a ZeroGPU Space
 
 1. Create a Space with the **Gradio** SDK and **ZeroGPU** hardware.
-2. Add `nextjs-gradio` and `spaces` to `requirements.txt`, and set `sdk_version` in the Space's `README.md` to 6.10.0 or newer.
+2. Add `nextjs-gradio` and `spaces` to `requirements.txt`, and set `sdk_version` in the Space's `README.md` to 6.33.0 or newer.
 3. Upload your folder without `frontend/node_modules` and `frontend/.next`. Do upload `frontend/package-lock.json`.
 
 The Space builds the frontend each time it starts. Share the `huggingface.co/spaces/...` link: on the direct `hf.space` link, every visitor counts as anonymous and gets only a small quota.

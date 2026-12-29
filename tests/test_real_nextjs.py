@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import time
 from pathlib import Path
 
 import gradio as gr
@@ -23,6 +24,9 @@ FILES = {
     "app/go/route.js": """
         export const GET = (request) => Response.redirect(new URL("/docs?a=1", request.url));
     """,
+    "app/freeze/route.js": """
+        export function GET(request) { while (request.url); }
+    """,
     "app/broken/page.jsx": """
         export default () => { throw new Error("This page is broken"); };
     """,
@@ -34,7 +38,8 @@ FILES = {
 }
 
 
-def test_real_nextjs(tmp_path):
+def test_real_nextjs(tmp_path, monkeypatch):
+    monkeypatch.setattr("nextjs_gradio._route.FREEZE_TIMEOUT", 10)
     project = tmp_path / "frontend"
     project.mkdir()
     for name in ("package.json", "package-lock.json", "next.config.js"):
@@ -58,6 +63,12 @@ def test_real_nextjs(tmp_path):
         assert httpx.get(url + "/go").headers["location"] == "/docs?a=1"
         assert httpx.get(url + "/private").headers["location"] == "/docs"
         assert Client(url, verbose=False).predict(4, api_name="/double") == 8
+
+        assert httpx.get(url + "/freeze", timeout=60).status_code == 502
+        end = time.monotonic() + 60
+        while httpx.get(url, timeout=60).status_code != 200:
+            assert time.monotonic() < end, "Next.js was not started again"
+            time.sleep(0.5)
     finally:
         gr.close_all()
 
