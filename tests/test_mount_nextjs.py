@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import inspect
 import json
@@ -6,10 +7,16 @@ import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 
+import fastapi
 import gradio as gr
+import gradio.oauth
 import httpx
 import pytest
+import uvicorn
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from gradio_client import Client
 
 from nextjs_gradio import mount_nextjs
@@ -371,3 +378,145 @@ def test_launch_options_still_work(project, launch):
     launch(server, app_kwargs={"lifespan": lifespan}, ssr_mode=True)
     gr.close_all()
     wait_until(lambda: events == ["start", "stop"])
+
+
+def b64(data):
+    if isinstance(data, int):
+        data = data.to_bytes((data.bit_length() + 7) // 8, "big")
+    elif isinstance(data, dict):
+        data = json.dumps(data).encode()
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+@pytest.fixture
+def hugging_face(monkeypatch):
+    """Stands in for the login of huggingface.co, which signs everybody in as ann."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    url, nonces = f"http://127.0.0.1:{port}", {}
+    provider = fastapi.FastAPI()
+
+    @provider.get("/.well-known/openid-configuration")
+    def configuration():
+        return {
+            "issuer": url,
+            "authorization_endpoint": url + "/authorize",
+            "token_endpoint": url + "/token",
+            "jwks_uri": url + "/jwks",
+            "id_token_signing_alg_values_supported": ["RS256"],
+        }
+
+    @provider.get("/jwks")
+    def jwks():
+        numbers = key.public_key().public_numbers()
+        jwk = {"kty": "RSA", "kid": "1", "alg": "RS256", "use": "sig"}
+        return {"keys": [jwk | {"n": b64(numbers.n), "e": b64(numbers.e)}]}
+
+    @provider.get("/authorize")
+    def authorize(redirect_uri: str, state: str, nonce: str):
+        nonces["code"] = nonce
+        query = urlencode({"code": "code", "state": state})
+        return fastapi.responses.RedirectResponse(f"{redirect_uri}&{query}")
+
+    @provider.post("/token")
+    def token():
+        now = int(time.time())
+        profile = {"name": "Ann", "preferred_username": "ann", "profile": "", "picture": ""}
+        claims = {"iss": url, "aud": "id", "sub": "1", "iat": now, "exp": now + 60}
+        claims |= profile | {"nonce": nonces.pop("code")}
+        signed = b64({"alg": "RS256", "kid": "1"}) + "." + b64(claims)
+        signature = key.sign(signed.encode(), padding.PKCS1v15(), hashes.SHA256())
+        return {
+            "access_token": "secret",
+            "token_type": "bearer",
+            "expires_in": 60,
+            "scope": "openid profile",
+            "id_token": f"{signed}.{b64(signature)}",
+        }
+
+    server = uvicorn.Server(uvicorn.Config(provider, port=port, log_level="error"))
+    thread = threading.Thread(target=server.run)
+    thread.start()
+    wait_until(lambda: server.started)
+
+    # Gradio reads these when it is imported.
+    monkeypatch.setenv("OAUTH_CLIENT_ID", "id")
+    monkeypatch.setattr(gradio.oauth, "OAUTH_CLIENT_ID", "id")
+    monkeypatch.setattr(gradio.oauth, "OAUTH_CLIENT_SECRET", "secret")
+    monkeypatch.setattr(gradio.oauth, "OAUTH_SCOPES", "openid profile")
+    monkeypatch.setattr(gradio.oauth, "OPENID_PROVIDER_URL", url)
+    monkeypatch.setattr(gradio.oauth, "get_space", lambda: "user/space")
+    monkeypatch.delenv("SPACE_HOST", raising=False)
+    yield url
+    server.should_exit = True
+    thread.join()
+
+
+class TestHuggingFaceLogin:
+    def server(self):
+        server = gr.Server()
+
+        @server.api(name="who")
+        def who(profile: gr.OAuthProfile | None) -> str:
+            return profile.username if profile else "nobody"
+
+        return server
+
+    def who(self, url, cookies):
+        headers = {"cookie": "; ".join(f"{k}={v}" for k, v in cookies.items())}
+        call = url + "/gradio_api/call/who"
+        event = httpx.post(call, json={"data": []}, headers=headers).json()["event_id"]
+        return httpx.get(f"{call}/{event}", headers=headers).text
+
+    def visit(self, url, cookies):
+        """Follows redirects. httpx would not send secure cookies to http://127.0.0.1."""
+        for _ in range(6):
+            header = "; ".join(f"{name}={value}" for name, value in cookies.items())
+            response = httpx.get(url, headers={"cookie": header})
+            for cookie in response.headers.get_list("set-cookie"):
+                name, value = cookie.split(";")[0].split("=", 1)
+                cookies[name] = value
+            if not response.is_redirect:
+                return response
+            url = urljoin(url, response.headers["location"])
+        raise AssertionError("too many redirects")
+
+    def test_login_and_logout(self, launch, hugging_face):
+        url, cookies = launch(self.server()), {}
+        assert "nobody" in self.who(url, cookies)
+        page = self.visit(url + "/login/huggingface?_target_url=/about", cookies)
+        assert (page.headers["x-from"], page.json()["url"]) == ("next", "/about")
+        assert "ann" in self.who(url, cookies)
+        page = self.visit(url + "/logout", cookies)
+        assert (page.headers["x-from"], page.json()["url"]) == ("next", "/")
+        assert "nobody" in self.who(url, cookies)
+
+    def test_return_address(self, launch, hugging_face, monkeypatch):
+        monkeypatch.setenv("SPACE_HOST", "user-space.hf.space")
+        response = httpx.get(launch() + "/login/huggingface")
+        assert response.headers["location"].startswith(hugging_face)
+        [address] = parse_qs(urlsplit(response.headers["location"]).query)["redirect_uri"]
+        assert address.startswith("https://user-space.hf.space/login/callback?")
+
+    def test_off_without_hf_oauth(self, launch, monkeypatch):
+        monkeypatch.delenv("OAUTH_CLIENT_ID", raising=False)
+        assert httpx.get(launch() + "/login/huggingface").status_code == 404
+
+    def test_already_added(self, launch, hugging_face):
+        server = self.server()
+        gradio.oauth.attach_oauth(server)
+        url = launch(server)
+        paths = [getattr(route, "path", "") for route in server.router.routes]
+        assert paths.count("/login/huggingface") == 1
+        assert httpx.get(url + "/login/huggingface").status_code == 302
+
+    def test_starts_without_the_login_packages(self, launch, monkeypatch, capsys):
+        def attach_oauth(app):
+            raise ImportError("Please run `pip install gradio[oauth]`")
+
+        monkeypatch.setenv("OAUTH_CLIENT_ID", "id")
+        monkeypatch.setattr(gradio.oauth, "attach_oauth", attach_oauth)
+        assert httpx.get(launch() + "/").status_code == 200
+        assert "pip install gradio[oauth]" in capsys.readouterr().out

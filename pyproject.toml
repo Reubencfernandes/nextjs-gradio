@@ -19,7 +19,7 @@ Source = "https://github.com/Reubencfernandes/nextjs-gradio"
 Issues = "https://github.com/Reubencfernandes/nextjs-gradio/issues"
 
 [project.optional-dependencies]
-test = ["pytest"]
+test = ["pytest", "gradio[oauth]"]
 
 [tool.hatch.version]
 path = "src/nextjs_gradio/__init__.py"
