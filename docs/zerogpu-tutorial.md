@@ -463,7 +463,7 @@ app_file: app.py
 ---
 ```
 
-`sdk_version` is the version of Gradio. It must be 6.10.0 or newer.
+`sdk_version` is the version of Gradio. It must be 6.33.0 or newer.
 
 **`requirements.txt`**
 
@@ -510,7 +510,7 @@ So share the huggingface.co link. It shows your app below the Hugging Face heade
 
 - **A Python function fails:** the page shows the message, and everything else keeps working.
 - **A page fails:** Next.js shows your `error.tsx`. The Space's log has the details.
-- **The Next.js server crashes:** it is started again within seconds. Meanwhile, visitors see "This page is restarting", and the page reloads by itself. The Python functions keep running.
+- **The Next.js server crashes, or doesn't react for 30 seconds:** it is started again within seconds. Meanwhile, visitors see "This page is restarting", and the page reloads by itself. The Python functions keep running.
 - **`npm ci` or `npm run build` fails:** the Space doesn't start and shows "Runtime error" on huggingface.co. The log has the output of the command, such as the file and line of a TypeScript error.
 
 ## If something goes wrong
@@ -518,7 +518,7 @@ So share the huggingface.co link. It shows your app below the Hugging Face heade
 | What you see | What to do |
 | --- | --- |
 | "You have exceeded your ZeroGPU runs limit" | You opened the `hf.space` link, so you count as an anonymous visitor. Open the Space on huggingface.co. |
-| `module 'gradio' has no attribute 'Server'` | Gradio is too old. Set `sdk_version` in `README.md` to 6.10.0 or newer. |
+| `module 'gradio' has no attribute 'Server'` | Gradio is too old. Set `sdk_version` in `README.md` to 6.33.0 or newer. |
 | "ZeroGPU Spaces are currently limited to 10 per user" | Pick other hardware for one of your ZeroGPU Spaces, or reuse one. |
 | Your frontend change doesn't show up on your computer | Run `npm run build` in `frontend` and restart `app.py`. |
 | `window is not defined` during the build | A library needs a browser. Load that component with `ssr: false`, as in step 4. |

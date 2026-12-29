@@ -31,6 +31,8 @@ if TYPE_CHECKING:
 HOST = "127.0.0.1"
 STARTUP_TIMEOUT = 60
 MAX_RESTART_DELAY = 60
+FREEZE_TIMEOUT = 30  # Seconds without a reaction until Next.js is restarted
+WATCHDOG = Path(__file__).with_name("watchdog.cjs")
 
 # Shown instead of a page while Next.js restarts. It reloads itself.
 UNAVAILABLE_PAGE = """<!doctype html>
@@ -198,13 +200,18 @@ class NextjsRoute(BaseRoute):
             sock.bind((HOST, 0))
             self.port = sock.getsockname()[1]
         return subprocess.Popen(
-            [node, script, "start", "--hostname", HOST, "--port", str(self.port)],
+            [node, "--require", str(WATCHDOG), script, "start"]
+            + ["--hostname", HOST, "--port", str(self.port)],
             cwd=self.project_dir,
-            env=self._environment(),
+            env=self._environment()
+            | {
+                "NEXTJS_GRADIO_PARENT": str(os.getpid()),
+                "NEXTJS_GRADIO_FREEZE_TIMEOUT": str(FREEZE_TIMEOUT),
+            },
         )
 
     def _keep_running(self, process: subprocess.Popen, node: str, script: str) -> None:
-        """Restarts Next.js if it crashes, for example because it ran out of memory."""
+        """Restarts Next.js if it crashes, or if the watchdog ended it."""
         delay = 1
         while True:
             started = time.monotonic()

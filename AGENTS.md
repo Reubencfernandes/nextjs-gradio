@@ -9,7 +9,7 @@
 
 Use it if the user wants their own Next.js or React page for Python or AI functions. Don't use it if they want a normal Gradio UI: it replaces the UI of `gr.Blocks` and `gr.Interface`, and doesn't work with them.
 
-It needs Python 3.10 or newer, Gradio 6.10 or newer (but not 7), and Node.js 20.9 or newer.
+It needs Python 3.10 or newer, Gradio 6.33 or newer (but not 7), and Node.js 20.9 or newer.
 
 ### Files
 
@@ -196,7 +196,7 @@ Do upload `frontend/package-lock.json`. The user picks the ZeroGPU hardware in t
 
 | What you see | What to do |
 | --- | --- |
-| `module 'gradio' has no attribute 'Server'` | Use Gradio 6.10 or newer. On a Space, that is `sdk_version`. |
+| `module 'gradio' has no attribute 'Server'` | Use Gradio 6.33 or newer. On a Space, that is `sdk_version`. |
 | `mount_nextjs() needs a gr.Server()` | Replace `gr.Blocks` or `gr.Interface` with `gr.Server()` and `@app.api()` functions. |
 | `Another route already serves GET /` | Remove the Python route for `/`. |
 | `The Next.js server stopped while starting` | Read its output above the error. Remove `output` from the Next.js config. |
@@ -215,7 +215,7 @@ Do upload `frontend/package-lock.json`. The user picks the ZeroGPU hardware in t
 ## Work on this repository
 
 - `src/nextjs_gradio/__init__.py` has `mount_nextjs()`, which wraps `app.launch()`. `_route.py` starts Next.js, restarts it after a crash, and forwards requests to it.
-- It must work with every Gradio version from 6.10.0 on, without changes to Gradio.
+- It must work with every Gradio version from 6.33.0 on, without changes to Gradio.
 - Run the tests with `pip install -e ".[test]"` and `pytest`. They need Node.js, but use a small fake Next.js server. If you change how Next.js is built or started, or how requests are forwarded, also run `REAL_NEXTJS=1 pytest tests/test_real_nextjs.py`.
 - If you change how the package behaves, update `README.md`, `docs/zerogpu-tutorial.md` and this file.
 - A tag such as `v0.1.2` publishes that version to PyPI, and it can't be undone. Only push one if the user asks for a release. `__version__` must have the same number.
