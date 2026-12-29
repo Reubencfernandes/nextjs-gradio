@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import os
 from pathlib import Path
 
 import gradio as gr
@@ -26,6 +27,8 @@ def mount_nextjs(app: gr.Server, project_dir: str | Path) -> None:
     In the browser, call the Python functions with `@gradio/client`. That keeps queueing
     and streaming, and on ZeroGPU it charges the GPU time to the visitor's quota.
 
+    In a Space with `hf_oauth: true`, visitors can sign in at /login/huggingface.
+
     Args:
         app: The server. Routes that you add to it win over pages of the Next.js app.
         project_dir: The folder of the Next.js project, which contains its package.json.
@@ -47,6 +50,7 @@ def mount_nextjs(app: gr.Server, project_dir: str | Path) -> None:
         # blocks, an earlier launch() already added Gradio's routes.
         if getattr(app, "blocks", None) is None:
             route.attach()
+        _add_hugging_face_login(app)
         app_kwargs = dict(kwargs.get("app_kwargs") or {})
         app_kwargs["lifespan"] = route.lifespan(app_kwargs.get("lifespan"))
         kwargs["app_kwargs"] = app_kwargs
@@ -65,3 +69,23 @@ def mount_nextjs(app: gr.Server, project_dir: str | Path) -> None:
 
     app.nextjs_route = route
     app.launch = launch_with_nextjs
+
+
+def _add_hugging_face_login(app: gr.Server) -> None:
+    """
+    Adds /login/huggingface, /login/callback and /logout if the Space has `hf_oauth: true`.
+
+    Gradio only does this for apps with a gr.LoginButton, which a gr.Server can't have.
+    """
+    if not os.getenv("OAUTH_CLIENT_ID"):
+        return
+    if any(getattr(r, "path", "") == "/login/huggingface" for r in app.router.routes):
+        return  # The user added them, or launch() was called before
+    try:
+        from gradio.oauth import attach_oauth
+
+        attach_oauth(app)
+    except ImportError as err:
+        # Spaces with the Gradio SDK have what is missing here. Others may use the
+        # client ID for a login of their own, so the app must still start.
+        print(f"* No login at /login/huggingface: {err}")

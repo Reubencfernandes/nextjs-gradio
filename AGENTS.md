@@ -134,6 +134,127 @@ export default function Page() {
 }
 ```
 
+### Sign in with Hugging Face
+
+Only if the user wants a login. Add `hf_oauth: true` to the settings at the top of the Space's `README.md`. `nextjs-gradio` then adds `/login/huggingface` and `/logout`. Don't build these yourself, and don't use Auth.js for this.
+
+In a Python function, a parameter with the type `gr.OAuthProfile` gets the visitor's profile. It is not an input that the page sends. Visitors who are not logged in get an error, or `None` if the type is `gr.OAuthProfile | None`:
+
+```python
+@app.api(name="members")
+def members(profile: gr.OAuthProfile) -> str:
+    return f"Hello {profile.username}"
+```
+
+For the page, add this route to `app.py`. It needs `import time` and `from fastapi import Request`:
+
+```python
+@app.get("/py/me")
+def me(request: Request):
+    """Who is logged in. Only public data: never return the access token."""
+    login = request.scope.get("session", {}).get("oauth_info")
+    if not login or login.get("expires_at", 0) < time.time():
+        return {"user": None}
+    user = login["userinfo"]
+    return {"user": {"username": user["preferred_username"], "name": user["name"], "picture": user["picture"]}}
+```
+
+**`frontend/components/user.tsx`**
+
+```tsx
+"use client";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
+
+type User = { username: string; name: string; picture: string };
+type Login = { user: User | null | undefined; login: () => void; waiting: boolean; blocked: boolean };
+const UserContext = createContext<Login>({ user: undefined, login: () => {}, waiting: false, blocked: false });
+
+/** `user` is undefined while loading, and null if nobody is logged in. */
+export const useUser = () => useContext(UserContext);
+
+export function UserProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<User | null>();
+  const [waiting, setWaiting] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+
+  const refresh = useCallback(async () => {
+    const response = await fetch("/py/me", { cache: "no-store" }).catch(() => null);
+    if (!response?.ok) return;
+    const { user } = await response.json();
+    setUser(user);
+    if (user) setWaiting(false);
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    window.addEventListener("focus", refresh); // Also notices a logout, or a login that ran out
+    return () => window.removeEventListener("focus", refresh);
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(refresh, 1500); // The login happens in another tab
+    const end = setTimeout(() => setWaiting(false), 300_000);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(end);
+    };
+  }, [waiting, refresh]);
+
+  function login() {
+    if (window.self === window.top) {
+      const page = encodeURIComponent(window.location.pathname);
+      window.location.href = `/login/huggingface?_target_url=${page}`;
+      return;
+    }
+    // On huggingface.co the app is in an iframe, where the login page can't be shown.
+    const tab = window.open("/login/huggingface?_target_url=/signed-in", "_blank");
+    setBlocked(!tab);
+    setWaiting(!!tab);
+  }
+
+  return <UserContext value={{ user, login, waiting, blocked }}>{children}</UserContext>;
+}
+
+export function UserMenu() {
+  const { user, login, waiting, blocked } = useUser();
+  if (user === undefined) return null;
+  if (user) {
+    return (
+      <span>
+        <img src={user.picture} alt="" width={32} height={32} /> {user.name} <a href="/logout">Log out</a>
+      </span>
+    );
+  }
+  return (
+    <span>
+      <button onClick={login}>{waiting ? "Finish the login in the new tab" : "Sign in with Hugging Face"}</button>
+      {blocked && <a href="/" target="_blank">The new tab was blocked. Open the app in its own tab</a>}
+    </span>
+  );
+}
+```
+
+**`frontend/app/signed-in/page.tsx`**
+
+```tsx
+"use client";
+import { useEffect } from "react";
+
+export default function Page() {
+  useEffect(() => window.close(), []);
+  return <p>You are logged in. You can close this tab.</p>;
+}
+```
+
+In `frontend/app/layout.tsx`, put `<UserProvider>` around everything in `<body>`, with `<UserMenu />` in it. Then every page shows who is logged in, and any client component can use `useUser()`.
+
+- The page only shows or hides things. Check the login in Python for everything that matters.
+- Don't name a cookie of your own `session`. Gradio's login uses that name.
+- Use Gradio 6.33 or newer. With older versions, other websites can make requests with the visitor's login.
+- Browsers that block third-party cookies can lose the login on huggingface.co. It works there if the app is opened in its own tab.
+- To try it on your computer, run `pip install "gradio[oauth]"` and `hf auth login`, and set the environment variable `OAUTH_CLIENT_ID` to any text. Every login is then you.
+
 ### Rules
 
 1. **Call `@spaces.GPU` functions only from the browser**: in a `"use client"` component, when the visitor does something. Never call them from a server component, a Server Action (`"use server"`) or a route handler. Only the browser can tell ZeroGPU who the visitor is. Calls from the server count as anonymous and share one small quota.
@@ -146,7 +267,7 @@ export default function Page() {
 8. **Don't add a Python route for `/`.** Next.js serves it. Other routes, such as `@app.get("/py/info")`, are fine and win over Next.js pages.
 9. **Don't use these paths for pages:** `/gradio_api/*`, `/monitoring/*`, `/config`, `/logout`, `/login/huggingface` and `/login/callback`.
 10. **Don't use WebSockets to Next.js.** They are not passed on. For live results, use `yield` in Python.
-11. **`launch(auth=...)` protects the Python functions, not the pages.**
+11. **`launch(auth=...)` protects the `@app.api()` functions, not the pages and not your own routes** such as `@app.get(...)`.
 
 ### Run and check
 
@@ -202,6 +323,7 @@ Do upload `frontend/package-lock.json`. The user picks the ZeroGPU hardware in t
 | `The Next.js server stopped while starting` | Read its output above the error. Remove `output` from the Next.js config. |
 | A change in the frontend doesn't show up | Run `npm run build` in `frontend` and restart `app.py`. |
 | The build uses files from a parent folder | Set `turbopack: { root: import.meta.dirname }` in the Next.js config. |
+| `/login/huggingface` gives a 404 | Add `hf_oauth: true` to the `README.md` of the Space. |
 | `window is not defined` | The code ran on the server. Call Python in an event handler. Load libraries that need a browser with `dynamic(..., { ssr: false })`. |
 | "Space app has reached its GPU limit" or "ZeroGPU runs limit" | The call was anonymous. See rule 1, and open the Space on huggingface.co. |
 
