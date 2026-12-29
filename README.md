@@ -95,10 +95,15 @@ The Space builds the frontend each time it starts. Share the `huggingface.co/spa
 - **`launch(auth=...)` protects the `@app.api()` functions**, not the pages and not your own `@app.get(...)` routes. Protect pages in Next.js.
 - **If the build uses files from a parent folder**, there is another lockfile above your project. Set `turbopack: { root: import.meta.dirname }` in the Next.js config.
 - **Don't set `output`** in the Next.js config. `next start` needs the normal build.
+- **Only one visitor at a time can run a function**, which is Gradio's default. Others wait. For more at once, use `@app.api(name="generate", concurrency_limit=8)`.
+- **Start the app with `app.launch()`**, not with `uvicorn app:app`. Only `launch()` starts Next.js.
+- **FastAPI's `/docs`, `/redoc` and `/openapi.json` are off.** If you want them, use other paths: `gr.Server(docs_url="/py/docs", openapi_url="/py/openapi.json")`.
+- **`request.url` in Next.js has a private address.** Redirects to it are corrected. For links to your app, use the `host` header. For Auth.js, `NEXTAUTH_URL` is set on a Space. Anywhere else, set `AUTH_URL` to your public address.
 
 ## Tests
 
 ```bash
 pip install -e ".[test]"
 pytest
+REAL_NEXTJS=1 pytest tests/test_real_nextjs.py  # With the real Next.js
 ```

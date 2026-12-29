@@ -261,10 +261,10 @@ In `frontend/app/layout.tsx`, put `<UserProvider>` around everything in `<body>`
 2. **Never put a Hugging Face token in the frontend, or in server code that calls the GPU functions.** In the frontend everybody can read it, also in `NEXT_PUBLIC_` variables. In server code, all visitors use up the GPU time of the token's owner.
 3. **Call Python with `@gradio/client`, not with `fetch`.** It handles the queue, streaming, errors and the visitor's GPU quota.
 4. **`@app.api()` goes above `@spaces.GPU`.** Give every parameter a type hint. The keys of the inputs in the page are the names of the Python parameters.
-5. **Set `duration` in `@spaces.GPU(duration=...)` as low as is safe.** It is in seconds. A visitor needs that much quota left to start a call, even if the call is faster.
+5. **Set `duration` in `@spaces.GPU(duration=...)` as low as is safe.** It is in seconds. A visitor needs that much quota left to start a call, even if the call is faster. By default only one visitor at a time can run a function, so set `@app.api(name="...", concurrency_limit=8)` if more should.
 6. **Show errors to visitors with `raise gr.Error("...")`.** They don't see the text of other errors. Don't use `launch(show_error=True)` on a public Space.
 7. **Don't set `output` in the Next.js config**, neither `"export"` nor `"standalone"`.
-8. **Don't add a Python route for `/`.** Next.js serves it. Other routes, such as `@app.get("/py/info")`, are fine and win over Next.js pages.
+8. **Don't add a Python route for `/`.** Next.js serves it. Other routes, such as `@app.get("/py/info")`, are fine and win over Next.js pages. Start the app with `app.launch()`, not with `uvicorn`.
 9. **Don't use these paths for pages:** `/gradio_api/*`, `/monitoring/*`, `/config`, `/logout`, `/login/huggingface` and `/login/callback`.
 10. **Don't use WebSockets to Next.js.** They are not passed on. For live results, use `yield` in Python.
 11. **`launch(auth=...)` protects the `@app.api()` functions, not the pages and not your own routes** such as `@app.get(...)`.
@@ -322,6 +322,7 @@ Do upload `frontend/package-lock.json`. The user picks the ZeroGPU hardware in t
 | `Another route already serves GET /` | Remove the Python route for `/`. |
 | `The Next.js server stopped while starting` | Read its output above the error. Remove `output` from the Next.js config. |
 | A change in the frontend doesn't show up | Run `npm run build` in `frontend` and restart `app.py`. |
+| A link or a login goes to `localhost` and a random port | `request.url` has the private address of Next.js. Use the `host` header. For Auth.js outside a Space, set `AUTH_URL`. |
 | The build uses files from a parent folder | Set `turbopack: { root: import.meta.dirname }` in the Next.js config. |
 | `/login/huggingface` gives a 404 | Add `hf_oauth: true` to the `README.md` of the Space. |
 | `window is not defined` | The code ran on the server. Call Python in an event handler. Load libraries that need a browser with `dynamic(..., { ssr: false })`. |
@@ -337,6 +338,6 @@ Do upload `frontend/package-lock.json`. The user picks the ZeroGPU hardware in t
 
 - `src/nextjs_gradio/__init__.py` has `mount_nextjs()`, which wraps `app.launch()`. `_route.py` starts Next.js, restarts it after a crash, and forwards requests to it.
 - It must work with every Gradio version from 6.10.0 on, without changes to Gradio.
-- Run the tests with `pip install -e ".[test]"` and `pytest`. They need Node.js, but use a small fake Next.js server. So also run `example` if you change how requests are forwarded.
+- Run the tests with `pip install -e ".[test]"` and `pytest`. They need Node.js, but use a small fake Next.js server. If you change how Next.js is built or started, or how requests are forwarded, also run `REAL_NEXTJS=1 pytest tests/test_real_nextjs.py`.
 - If you change how the package behaves, update `README.md`, `docs/zerogpu-tutorial.md` and this file.
 - A tag such as `v0.1.2` publishes that version to PyPI, and it can't be undone. Only push one if the user asks for a release. `__version__` must have the same number.
