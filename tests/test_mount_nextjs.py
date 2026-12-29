@@ -39,6 +39,11 @@ require("http").createServer(async (req, res) => {
         res.writeHead(307, { location: "/elsewhere" });
         return res.end();
     }
+    if (req.url.startsWith("/redirect")) {
+        const to = new URL(req.url, "http://x").searchParams.get("to").replace("PORT", port);
+        return res.writeHead(307, { location: to }).end();
+    }
+    if (req.url === "/env") return res.end(process.env.NEXTAUTH_URL ?? "");
     if (req.url === "/crash") process.exit(1);
     if (req.url === "/close") return req.socket.end();
     if (req.url === "/reject") return res.writeHead(413).end("too large");
@@ -58,6 +63,7 @@ def make_project(root):
     (root / "package.json").write_text("{}")
     (root / ".next").mkdir()
     (root / ".next" / "BUILD_ID").write_text("test")
+    (root / ".next" / "prerender-manifest.json").write_text("{}")
     return root
 
 
@@ -150,6 +156,22 @@ class TestProxy:
         # Another visitor must not get the cookies of the first one.
         assert "cookie" not in httpx.get(url + "/").json()["headers"]
 
+    @pytest.mark.parametrize(
+        ("location", "expected"),
+        [
+            ("https://localhost:PORT/login?a=1", "/login?a=1"),
+            ("http://127.0.0.1:PORT", "/"),
+            ("http://localhost:PORT?a=1", "/?a=1"),
+            ("http://localhost:PORT//example.com", "/example.com"),
+            ("https://example.com/login", "https://example.com/login"),
+            ("http://localhost:1/", "http://localhost:1/"),
+            ("/login", "/login"),
+        ],
+    )
+    def test_redirect_to_the_private_address(self, url, location, expected):
+        response = httpx.get(url + "/redirect", params={"to": location})
+        assert response.headers["location"] == expected
+
     def test_streams(self, url):
         with httpx.stream("GET", url + "/stream") as response:
             start = time.monotonic()
@@ -219,6 +241,19 @@ class TestPrecedence:
         assert httpx.get(url + "/before").json() == "python"
         assert httpx.get(url + "/after").json() == "python"
         assert httpx.get(url + "/other").headers["x-from"] == "next"
+
+    @pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+    def test_default_api_docs_are_off(self, url, path):
+        assert httpx.get(url + path).headers["x-from"] == "next"
+
+    def test_own_api_docs_stay(self, launch):
+        server = gr.Server(docs_url="/py/docs", openapi_url="/openapi.json")
+        server.get("/redoc")(lambda: "mine")
+        url = launch(server)
+        assert "swagger" in httpx.get(url + "/py/docs").text
+        assert "paths" in httpx.get(url + "/openapi.json").json()
+        assert httpx.get(url + "/redoc").json() == "mine"
+        assert httpx.get(url + "/docs").headers["x-from"] == "next"
 
     def test_auth(self, launch):
         url = launch(auth=("user", "pass"))
@@ -306,6 +341,7 @@ class TestProcess:
                 shutil.copytree(project.parent / "installed", project / "node_modules")
             else:
                 (project / ".next" / "BUILD_ID").write_text("new")
+                (project / ".next" / "prerender-manifest.json").write_text("{}")
 
         monkeypatch.setattr("nextjs_gradio._route.NextjsRoute._npm", npm)
         server = gr.Server()
@@ -317,6 +353,30 @@ class TestProcess:
             assert commands == ["ci", "run"]
         finally:
             server.nextjs_route.stop()
+
+    def test_builds_again_after_a_failed_build(self, project, monkeypatch):
+        (project / ".next" / "prerender-manifest.json").unlink()  # BUILD_ID is there
+        commands = []
+        monkeypatch.setattr(
+            "nextjs_gradio._route.NextjsRoute._npm",
+            lambda self, *args: commands.append(args),
+        )
+        server = gr.Server()
+        mount_nextjs(server, project)
+        try:
+            server.nextjs_route.start()
+        finally:
+            server.nextjs_route.stop()
+        assert commands == [("run", "build")]
+
+    def test_address_for_auth_js(self, project, launch, monkeypatch):
+        for name in ("AUTH_URL", "NEXTAUTH_URL"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("SPACE_HOST", "user-space.hf.space,example.com")
+        assert httpx.get(launch() + "/env").text == "https://user-space.hf.space"
+        gr.close_all()
+        (project / ".env.production").write_text("A=1\nAUTH_URL=https://example.com")
+        assert httpx.get(launch() + "/env").text == ""
 
     def test_errors(self, project, tmp_path):
         with pytest.raises(ValueError, match="No package.json"):

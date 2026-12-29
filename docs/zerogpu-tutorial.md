@@ -503,6 +503,7 @@ So share the huggingface.co link. It shows your app below the Hugging Face heade
 - **`launch(auth=...)` protects your Python functions, not your pages.** Use Next.js middleware, called `proxy` since Next.js 16, to protect pages.
 - **Return files with `FileData`.** `return FileData(path="model.glb")`, with `from gradio.data_classes import FileData`, gives the page an object with a `url`. You can use that in an `<img>`, or in drei's `useGLTF()` for 3D models. Show a loading message, because large files take some seconds.
 - **Give calls that can be stopped their own connection.** `events.cancel()` stops a running call, but in `@gradio/client` 2.9.0 it can also break other calls on the same connection. The [chat Space](https://huggingface.co/spaces/Reubencf/nextjs-gradio/blob/main/frontend/lib/gradio.ts) has a version of `stream()` that avoids this.
+- **Let more visitors in at once.** By default only one visitor at a time can run a function, and the others wait. `@app.api(name="generate", concurrency_limit=8)` allows eight.
 - **Run large language models with llama.cpp.** On ZeroGPU, it wrote about 130 to 155 tokens (words or parts of words) per second in our tests with Gemma 4 12B and Qwen4 35B. With `transformers`, the same models wrote 7 to 15. The [chat Space](https://huggingface.co/spaces/Reubencf/nextjs-gradio/blob/main/run.py) shows how to start its server inside a `@spaces.GPU` function.
 
 ## What happens if something fails

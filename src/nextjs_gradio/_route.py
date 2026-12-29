@@ -6,6 +6,7 @@ import asyncio
 import atexit
 import contextlib
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -94,6 +95,7 @@ class NextjsRoute(BaseRoute):
         routes = self.app.router.routes
         if self in routes:
             routes.remove(self)
+        self._remove_default_docs()
         homepage = {
             "type": "http",
             "method": "GET",
@@ -107,6 +109,30 @@ class NextjsRoute(BaseRoute):
                 "be shown. Remove that route or the mount_nextjs() call."
             )
         routes.append(self)
+
+    def _remove_default_docs(self) -> None:
+        """
+        Removes the API docs that FastAPI adds by itself. They list the user's own routes
+        for everybody, also with a login, and hide Next.js pages such as /docs. Docs that
+        the user moved to another path stay.
+        """
+        app = self.app
+        paths = {
+            path
+            for path, default in ((app.docs_url, "/docs"), (app.redoc_url, "/redoc"))
+            if path == default
+        }
+        if "/docs" in paths:
+            paths.add(app.swagger_ui_oauth2_redirect_url)
+        if {app.docs_url, app.redoc_url} <= {"/docs", "/redoc", None}:
+            if app.openapi_url == "/openapi.json":
+                paths.add(app.openapi_url)
+        app.router.routes[:] = [
+            route
+            for route in app.router.routes
+            if getattr(route, "path", None) not in paths
+            or route.endpoint.__module__ != "fastapi.applications"
+        ]
 
     def start(self, quiet: bool = False) -> None:
         """Builds the project if it has no build yet, and starts Next.js."""
@@ -125,7 +151,7 @@ class NextjsRoute(BaseRoute):
                 raise RuntimeError(
                     f"{self.project_dir / 'package.json'} doesn't depend on next."
                 )
-        if not (self.project_dir / ".next" / "BUILD_ID").is_file():
+        if not self._is_built():
             self._npm("run", "build")
         elif not quiet:
             print(
@@ -140,6 +166,33 @@ class NextjsRoute(BaseRoute):
             target=self._keep_running, args=(process, node, script), daemon=True
         ).start()
 
+    def _is_built(self) -> bool:
+        # A build that failed can have a BUILD_ID, but not the other file.
+        files = ("BUILD_ID", "prerender-manifest.json")
+        return all((self.project_dir / ".next" / file).is_file() for file in files)
+
+    def _environment(self) -> dict[str, str]:
+        """
+        Next.js only knows its private address. Auth.js would tell Hugging Face, Google and
+        so on to send visitors back to that one, so give it the address of the Space.
+        """
+        env = dict(os.environ)
+        host = env.get("SPACE_HOST", "").split(",")[0].strip()
+        names = ("AUTH_URL", "NEXTAUTH_URL")
+        if not host or any(name in env for name in names):
+            return env
+        # Variables win over the .env files of the project, so don't hide a value there.
+        for file in (".env", ".env.local", ".env.production", ".env.production.local"):
+            path = self.project_dir / file
+            if path.is_file() and re.search(
+                rf"^\s*(export\s+)?({'|'.join(names)})\s*=",
+                path.read_text(encoding="utf-8", errors="replace"),
+                re.MULTILINE,
+            ):
+                return env
+        # Auth.js 5 reads both names, and version 4 only this one.
+        return env | {"NEXTAUTH_URL": f"https://{host}"}
+
     def _start_process(self, node: str, script: str) -> subprocess.Popen:
         with contextlib.closing(socket.socket()) as sock:
             sock.bind((HOST, 0))
@@ -147,6 +200,7 @@ class NextjsRoute(BaseRoute):
         return subprocess.Popen(
             [node, script, "start", "--hostname", HOST, "--port", str(self.port)],
             cwd=self.project_dir,
+            env=self._environment(),
         )
 
     def _keep_running(self, process: subprocess.Popen, node: str, script: str) -> None:
@@ -267,8 +321,9 @@ class NextjsRoute(BaseRoute):
         connection = h11.Connection(h11.CLIENT, max_incomplete_event_size=2**20)
         sending = None
         answered = False
+        port = self.port  # A restart changes it
         try:
-            await loop.sock_connect(sock, (HOST, self.port))
+            await loop.sock_connect(sock, (HOST, port))
             head = connection.send(self._request_head(request))
             await loop.sock_sendall(sock, head or b"")
             # In the background, because Next.js can start to answer, and expect
@@ -291,7 +346,7 @@ class NextjsRoute(BaseRoute):
                 _read_body(connection, sock), status_code=head.status_code
             )
             response.raw_headers = [
-                (name, value)
+                (name, _public_location(value, port) if name == b"location" else value)
                 for name, value in head.headers
                 if name not in CONNECTION_HEADERS
             ]
@@ -343,6 +398,19 @@ class NextjsRoute(BaseRoute):
 
     def url_path_for(self, name: str, /, **path_params):
         raise NoMatchFound(name, path_params)
+
+
+def _public_location(location: bytes, port: int | None) -> bytes:
+    """
+    In a route handler, `new URL("/login", request.url)` has the private address of
+    Next.js. The visitor can't open that, so keep only the path.
+    """
+    private = rb"https?://(?:localhost|127\.0\.0\.1):%d(?=[/?#]|$)" % (port or 0)
+    match = re.match(private, location, re.IGNORECASE)
+    if match is None:
+        return location
+    # Browsers take //example.com for another website.
+    return b"/" + location[match.end() :].lstrip(b"/\\")
 
 
 async def _send_body(
